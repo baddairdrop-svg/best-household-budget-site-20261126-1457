@@ -227,8 +227,8 @@ export function reportsPage(state) {
 export function plannerPage(state) {
   const totals = totalsFor(monthTransactions(state));
   return '<section class="page-head"><div><p class="eyebrow">Planner</p><h1>Plan the next move</h1>' +
-    '<p class="lede">Three small calculators, all working. Change a number and the answer updates as you type.</p></div></section>' +
-    '<div class="grid-3">' +
+    '<p class="lede">Four small calculators, all working. Change a number and the answer updates as you type.</p></div></section>' +
+    '<div class="planner-grid">' +
     '<article class="card"><h2>50 / 30 / 20 split</h2><p class="muted">A starting split for monthly income: needs, wants, saving.</p>' +
     '<label class="field"><span>Monthly income</span><input id="planIncome" type="number" min="0" step="10" value="' + Math.round(totals.income) + '"></label>' +
     '<ul class="plan-out"><li>Needs (50%) <strong id="planNeeds"></strong></li><li>Wants (30%) <strong id="planWants"></strong></li>' +
