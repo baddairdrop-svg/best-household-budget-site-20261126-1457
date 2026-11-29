@@ -1,7 +1,7 @@
 // NEST state: one household record, saved in the browser when storage is available.
 // Every total on every page is computed here from the same transactions, so pages agree.
 
-import { SEED_TRANSACTIONS, SEED_BUDGETS, SEED_GOALS, SEED_BILLS, MONTHLY_HISTORY } from './data.js';
+import { SEED_TRANSACTIONS, SEED_BUDGETS, SEED_GOALS, SEED_BILLS, SEED_DEBTS, SEED_ASSETS, MONTHLY_HISTORY } from './data.js';
 
 const STORAGE_KEY = 'nest-household-finance-v1';
 
@@ -18,6 +18,8 @@ export function seedState() {
     budgets: clone(SEED_BUDGETS),
     goals: clone(SEED_GOALS),
     bills: clone(SEED_BILLS),
+    debts: clone(SEED_DEBTS),
+    assets: clone(SEED_ASSETS),
     nextId: 1000,
   };
 }
@@ -27,7 +29,11 @@ export function loadState() {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (parsed && Array.isArray(parsed.transactions) && Array.isArray(parsed.budgets)) return parsed;
+      if (parsed && Array.isArray(parsed.transactions) && Array.isArray(parsed.budgets)) {
+        if (!Array.isArray(parsed.debts)) parsed.debts = clone(SEED_DEBTS);
+        if (!Array.isArray(parsed.assets)) parsed.assets = clone(SEED_ASSETS);
+        return parsed;
+      }
     }
   } catch (err) {
     // Storage can be unavailable on some hosted pages; the site still works in memory.
@@ -207,4 +213,86 @@ export function monthsToGoal(target, saved, monthly) {
   if (remaining === 0) return 0;
   if (!monthly || monthly <= 0) return null;
   return Math.ceil(remaining / monthly);
+}
+
+export function updateTransaction(state, id, fields) {
+  const record = state.transactions.find((t) => t.id === id);
+  if (!record) return null;
+  record.title = fields.title.trim();
+  record.amount = Number(fields.amount);
+  record.kind = fields.kind;
+  record.category = fields.category;
+  record.member = fields.member;
+  record.date = fields.date;
+  record.note = (fields.note || '').trim();
+  state.transactions.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  return record;
+}
+
+export function totalAssets(state) {
+  return (state.assets || []).reduce((sum, a) => sum + (Number(a.amount) || 0), 0);
+}
+
+export function totalDebt(state) {
+  return (state.debts || []).reduce((sum, d) => sum + (Number(d.balance) || 0), 0);
+}
+
+export function netWorth(state) {
+  return totalAssets(state) - totalDebt(state);
+}
+
+export function addDebt(state, fields) {
+  state.nextId += 1;
+  state.debts.push({
+    id: 'debt' + state.nextId,
+    name: fields.name.trim(),
+    balance: Number(fields.balance),
+    apr: Number(fields.apr) || 0,
+    minimum: Number(fields.minimum) || 0,
+    note: (fields.note || '').trim(),
+  });
+}
+
+export function payDebt(state, id, amount) {
+  const debt = (state.debts || []).find((d) => d.id === id);
+  if (debt) debt.balance = Math.max(0, debt.balance - Number(amount));
+}
+
+export function envelopeSummary(state) {
+  const totals = totalsFor(monthTransactions(state));
+  const planned = state.budgets.reduce((sum, b) => sum + (Number(b.limit) || 0), 0);
+  return { income: totals.income, planned, unallocated: totals.income - planned };
+}
+
+export function householdInsights(state) {
+  const totals = totalsFor(monthTransactions(state));
+  const spent = spentByCategory(state);
+  const entries = Object.entries(spent).sort((a, b) => b[1] - a[1]);
+  const insights = [];
+  if (entries.length) {
+    insights.push({ label: 'Largest category', text: entries[0][0], amount: entries[0][1] });
+  }
+  insights.push({ label: 'Cash flow', text: totals.balance >= 0 ? 'Positive this month' : 'Negative this month', amount: totals.balance });
+  insights.push({ label: 'Net worth', text: 'Assets minus debts', amount: netWorth(state) });
+  const nearest = state.goals.slice().sort((a, b) => (b.saved / b.target) - (a.saved / a.target))[0];
+  if (nearest) insights.push({ label: 'Closest goal', text: nearest.name, amount: nearest.saved });
+  return insights;
+}
+
+export function debtPayoff(balance, apr, monthlyPayment) {
+  let owed = Number(balance) || 0;
+  const payment = Number(monthlyPayment) || 0;
+  const monthlyRate = (Number(apr) || 0) / 100 / 12;
+  if (owed <= 0) return { months: 0, interest: 0 };
+  if (payment <= 0) return null;
+  if (monthlyRate > 0 && payment <= owed * monthlyRate) return null;
+  let months = 0;
+  let interest = 0;
+  while (owed > 0 && months < 600) {
+    const due = owed * monthlyRate;
+    interest += due;
+    owed = owed + due - payment;
+    months += 1;
+  }
+  return { months, interest: Math.round(interest * 100) / 100 };
 }

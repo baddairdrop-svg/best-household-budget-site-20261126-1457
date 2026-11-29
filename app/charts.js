@@ -36,11 +36,12 @@ export function donutChart(spentMap, totalExpense, currency) {
 }
 
 export function monthlyBars(series) {
+  const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const max = Math.max(1, ...series.map((r) => Math.max(r.income, r.expense)));
   const bars = series.map((row) => {
     const incomeH = Math.round((row.income / max) * 120);
     const expenseH = Math.round((row.expense / max) * 120);
-    const label = row.month.slice(5);
+    const label = monthNames[Number(row.month.slice(5)) - 1] || row.month.slice(5);
     return '<div class="bar-group"><div class="bars"><span class="bar income" style="height:' + incomeH +
       'px" title="Income ' + row.income + '"></span><span class="bar expense" style="height:' + expenseH +
       'px" title="Spending ' + row.expense + '"></span></div><span class="bar-label">' + esc(label) + '</span></div>';

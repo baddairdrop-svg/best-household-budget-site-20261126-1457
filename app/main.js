@@ -1,11 +1,13 @@
 // NEST router and interactions. Hash routes keep every page reachable by a link,
 // with no network request and no build step.
 
-import { loadState, saveState, resetState, money, addTransaction, removeTransaction, setBudgetLimit, addToGoal, toggleBill, addBill, planSplit, emergencyTarget, monthsToGoal } from './store.js';
-import { dashboardPage, transactionsPage, budgetsPage, goalsPage, billsPage, reportsPage, plannerPage, settingsPage, missingPage } from './views.js';
+import { loadState, saveState, resetState, money, addTransaction, updateTransaction, removeTransaction, setBudgetLimit, addToGoal, toggleBill, addBill, addDebt, payDebt, planSplit, emergencyTarget, monthsToGoal, debtPayoff } from './store.js';
+import { dashboardPage, transactionsPage, budgetsPage, goalsPage, billsPage, reportsPage, plannerPage, wealthPage, settingsPage, missingPage } from './views.js';
 
 let state = loadState();
 let txFilters = { kind: 'all', category: 'all', query: '' };
+let editingTx = null;
+let toastMessage = '';
 
 const app = document.getElementById('app');
 const navLinks = document.querySelectorAll('[data-nav]');
@@ -19,6 +21,7 @@ function currentRoute() {
   if (hash.startsWith('#/bills')) return 'bills';
   if (hash.startsWith('#/reports')) return 'reports';
   if (hash.startsWith('#/planner')) return 'planner';
+  if (hash.startsWith('#/wealth')) return 'wealth';
   if (hash.startsWith('#/settings')) return 'settings';
   return 'missing';
 }
@@ -29,17 +32,19 @@ function render() {
   let html = '';
   let title = 'NEST — Smart Household Finance';
   if (route === 'dashboard') html = dashboardPage(state);
-  else if (route === 'transactions') { html = transactionsPage(state, txFilters); title = 'Transactions | NEST'; }
+  else if (route === 'transactions') { html = transactionsPage(state, txFilters, editingTx); title = 'Transactions | NEST'; }
   else if (route === 'budgets') { html = budgetsPage(state); title = 'Budgets | NEST'; }
   else if (route === 'goals') { html = goalsPage(state); title = 'Goals | NEST'; }
   else if (route === 'bills') { html = billsPage(state); title = 'Bills | NEST'; }
   else if (route === 'reports') { html = reportsPage(state); title = 'Reports | NEST'; }
   else if (route === 'planner') { html = plannerPage(state); title = 'Planner | NEST'; }
+  else if (route === 'wealth') { html = wealthPage(state); title = 'Net worth & debts | NEST'; }
   else if (route === 'settings') { html = settingsPage(state); title = 'Settings | NEST'; }
   else html = missingPage();
 
   document.title = title;
-  app.innerHTML = html;
+  app.innerHTML = (toastMessage ? '<p class="toast" role="status">' + toastMessage + '</p>' : '') + html;
+  toastMessage = '';
   navLinks.forEach((link) => {
     const active = link.getAttribute('data-nav') === route;
     link.classList.toggle('active', active);
@@ -51,8 +56,9 @@ function render() {
   window.__shotReady = true;
 }
 
-function refresh() {
+function refresh(message) {
   saveState(state);
+  if (message) toastMessage = message;
   render();
 }
 
@@ -70,6 +76,7 @@ function bindPage(route) {
   if (route === 'goals') bindGoals();
   if (route === 'bills') bindBills();
   if (route === 'planner') bindPlanner();
+  if (route === 'wealth') bindWealth();
   if (route === 'settings') bindSettings();
 }
 
@@ -97,7 +104,7 @@ function bindTransactions() {
       const title = String(data.get('title') || '').trim();
       if (!title) { error.textContent = 'Please give the transaction a title.'; return; }
       if (!amount || amount <= 0) { error.textContent = 'Please enter an amount above zero.'; return; }
-      addTransaction(state, {
+      const fields = {
         title,
         amount,
         kind: String(data.get('kind')),
@@ -105,15 +112,36 @@ function bindTransactions() {
         member: String(data.get('member')),
         date: String(data.get('date')),
         note: String(data.get('note') || ''),
-      });
-      txFilters = { kind: 'all', category: 'all', query: '' };
-      refresh();
+      };
+      if (editingTx) {
+        updateTransaction(state, editingTx.id, fields);
+        editingTx = null;
+        refresh('Transaction updated.');
+      } else {
+        addTransaction(state, fields);
+        txFilters = { kind: 'all', category: 'all', query: '' };
+        refresh('Transaction added.');
+      }
+    });
+  }
+  app.querySelectorAll('[data-action="edit-tx"]').forEach((button) => {
+    button.addEventListener('click', () => {
+      editingTx = state.transactions.find((t) => t.id === button.getAttribute('data-id')) || null;
+      render();
+    });
+  });
+  const cancelEdit = app.querySelector('[data-action="cancel-edit"]');
+  if (cancelEdit) {
+    cancelEdit.addEventListener('click', () => {
+      editingTx = null;
+      render();
     });
   }
   app.querySelectorAll('[data-action="delete-tx"]').forEach((button) => {
     button.addEventListener('click', () => {
+      if (editingTx && editingTx.id === button.getAttribute('data-id')) editingTx = null;
       removeTransaction(state, button.getAttribute('data-id'));
-      refresh();
+      refresh('Transaction deleted.');
     });
   });
 }
@@ -125,7 +153,7 @@ function bindBudgets() {
       const limit = Number(new FormData(form).get('limit'));
       if (limit > 0) {
         setBudgetLimit(state, form.getAttribute('data-category'), limit);
-        refresh();
+        refresh('Budget limit saved.');
       }
     });
   });
@@ -138,7 +166,7 @@ function bindGoals() {
       const amount = Number(new FormData(form).get('amount'));
       if (amount > 0) {
         addToGoal(state, form.getAttribute('data-id'), amount);
-        refresh();
+        refresh('Added to goal.');
       }
     });
   });
@@ -214,6 +242,63 @@ function bindPlanner() {
   if (goalTarget) {
     [goalTarget, goalSaved, goalMonthly].forEach((el) => el.addEventListener('input', updateGoal));
     updateGoal();
+  }
+
+  const debtBalance = document.getElementById('debtBalance');
+  const debtApr = document.getElementById('debtApr');
+  const debtPayment = document.getElementById('debtPayment');
+  const debtResult = document.getElementById('debtResult');
+  const debtInterest = document.getElementById('debtInterest');
+  function updateDebt() {
+    const result = debtPayoff(Number(debtBalance.value) || 0, Number(debtApr.value) || 0, Number(debtPayment.value) || 0);
+    if (!result) {
+      debtResult.textContent = 'Payment does not cover the interest.';
+      debtInterest.textContent = 'Increase the monthly payment to make progress.';
+      return;
+    }
+    if (result.months === 0) {
+      debtResult.textContent = 'Debt already cleared.';
+      debtInterest.textContent = '';
+      return;
+    }
+    debtResult.textContent = 'Debt-free in about ' + result.months + (result.months === 1 ? ' month.' : ' months.');
+    debtInterest.textContent = 'Interest along the way: about ' + money(state, result.interest) + '.';
+  }
+  if (debtBalance) {
+    [debtBalance, debtApr, debtPayment].forEach((el) => el.addEventListener('input', updateDebt));
+    updateDebt();
+  }
+}
+
+function bindWealth() {
+  app.querySelectorAll('[data-action-form="pay-debt"]').forEach((form) => {
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const amount = Number(new FormData(form).get('amount'));
+      if (amount > 0) {
+        payDebt(state, form.getAttribute('data-id'), amount);
+        refresh('Payment recorded.');
+      }
+    });
+  });
+  const addForm = document.getElementById('addDebtForm');
+  if (addForm) {
+    addForm.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const data = new FormData(addForm);
+      const error = document.getElementById('debtError');
+      const balance = Number(data.get('balance'));
+      if (!String(data.get('name') || '').trim()) { error.textContent = 'Please name the debt.'; return; }
+      if (!balance || balance <= 0) { error.textContent = 'Please enter a balance above zero.'; return; }
+      addDebt(state, {
+        name: String(data.get('name')),
+        balance,
+        apr: Number(data.get('apr')) || 0,
+        minimum: Number(data.get('minimum')) || 0,
+        note: String(data.get('note') || ''),
+      });
+      refresh('Debt added.');
+    });
   }
 }
 

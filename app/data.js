@@ -98,6 +98,17 @@ export const SEED_BILLS = [
   { id: 'bill-stream', name: 'Streaming & music', amount: 24.98, dueDay: 27, category: 'fun', paid: false },
 ];
 
+export const SEED_DEBTS = [
+  { id: 'debt-card', name: 'Credit card', balance: 1240, apr: 19.9, minimum: 45, note: 'Groceries & travel card' },
+  { id: 'debt-loan', name: 'Home improvement loan', balance: 3600, apr: 7.5, minimum: 120, note: 'Kitchen repairs, 2025' },
+];
+
+export const SEED_ASSETS = [
+  { id: 'asset-checking', name: 'Everyday account', amount: 2850 },
+  { id: 'asset-savings', name: 'Savings account', amount: 9400 },
+  { id: 'asset-cash', name: 'Cash at home', amount: 180 },
+];
+
 export const MONTHLY_HISTORY = [
   { month: '2026-06', income: 6850, expense: 5120 },
   { month: '2026-07', income: 6850, expense: 4985 },

@@ -4,6 +4,7 @@ import { CATEGORIES, MEMBERS, categoryLabel, categoryColor, memberName } from '.
 import {
   money, monthTransactions, totalsFor, spentByCategory, budgetRows, savingsRate,
   dailyAverage, goalEta, monthlySeries, topExpenses, upcomingBills, billsDueTotal,
+  totalAssets, totalDebt, netWorth, envelopeSummary, householdInsights,
 } from './store.js';
 import { donutChart, monthlyBars, progressBar, sparkline } from './charts.js';
 
@@ -26,7 +27,8 @@ function txRow(state, t, showDelete) {
   const sign = t.kind === 'income' ? '+' : '-';
   const cls = t.kind === 'income' ? 'amt-in' : 'amt-out';
   const del = showDelete
-    ? '<button type="button" class="btn small danger" data-action="delete-tx" data-id="' + esc(t.id) + '">Delete</button>'
+    ? '<button type="button" class="btn small" data-action="edit-tx" data-id="' + esc(t.id) + '">Edit</button>' +
+      '<button type="button" class="btn small danger" data-action="delete-tx" data-id="' + esc(t.id) + '">Delete</button>'
     : '';
   return '<li class="tx-row"><span class="tx-dot" style="background:' + categoryColor(t.category) + '"></span>' +
     '<span class="tx-main"><strong>' + esc(t.title) + '</strong><small>' + esc(t.date) + ' · ' +
@@ -78,6 +80,12 @@ export function dashboardPage(state) {
     '<article class="card"><h2>Budget pace</h2><ul class="mini-list">' + budgetMini + '</ul>' +
     '<p class="card-link"><a href="#/budgets">Manage all budgets</a></p></article>' +
     '</div>' +
+    '<article class="card insights-card"><h2>Household insights</h2><ul class="insight-list">' +
+    householdInsights(state).map((item) => {
+      const label = item.label === 'Largest category' ? categoryLabel(item.text) : item.text;
+      return '<li><span>' + esc(item.label) + '</span><strong>' + esc(label) + ' · ' + esc(money(state, item.amount)) + '</strong></li>';
+    }).join('') +
+    '</ul><p class="card-link"><a href="#/wealth">Net worth &amp; debts</a> · <a href="#/reports">Cash-flow report</a></p></article>' +
     '<div class="grid-2">' +
     '<article class="card"><h2>Largest spending</h2><ul class="tx-list">' +
     top.map((t) => txRow(state, t, false)).join('') +
@@ -88,8 +96,9 @@ export function dashboardPage(state) {
     '</div>';
 }
 
-export function transactionsPage(state, filters) {
+export function transactionsPage(state, filters, editing) {
   const f = filters || { kind: 'all', category: 'all', query: '' };
+  const edit = editing || null;
   let list = monthTransactions(state).slice().reverse();
   if (f.kind !== 'all') list = list.filter((t) => t.kind === f.kind);
   if (f.category !== 'all') list = list.filter((t) => t.category === f.category);
@@ -100,8 +109,8 @@ export function transactionsPage(state, filters) {
   const totals = totalsFor(list);
   const catOptions = CATEGORIES.map((c) =>
     '<option value="' + c.id + '"' + (f.category === c.id ? ' selected' : '') + '>' + esc(c.label) + '</option>').join('');
-  const memberOptions = MEMBERS.map((m) => '<option value="' + m.id + '">' + esc(m.name) + '</option>').join('');
-  const catFormOptions = CATEGORIES.map((c) => '<option value="' + c.id + '">' + esc(c.label) + '</option>').join('');
+  const memberOptions = MEMBERS.map((m) => '<option value="' + m.id + '"' + (edit && edit.member === m.id ? ' selected' : '') + '>' + esc(m.name) + '</option>').join('');
+  const catFormOptions = CATEGORIES.map((c) => '<option value="' + c.id + '"' + (edit && edit.category === c.id ? ' selected' : '') + '>' + esc(c.label) + '</option>').join('');
 
   return '<section class="page-head"><div><p class="eyebrow">Transactions · ' + esc(monthName(state.month)) +
     '</p><h1>Every payment, in one place</h1><p class="lede">Add, filter and remove transactions. Totals across NEST update immediately.</p></div></section>' +
@@ -117,23 +126,25 @@ export function transactionsPage(state, filters) {
     (list.length ? '<ul class="tx-list">' + list.map((t) => txRow(state, t, true)).join('') + '</ul>'
       : '<p class="empty-note">No transactions match. Try a different filter, or add one with the form.</p>') +
     '</article>' +
-    '<article class="card"><h2>Add a transaction</h2><form id="addTxForm" class="stack">' +
-    '<label class="field"><span>Title</span><input name="title" required maxlength="80" placeholder="e.g. Weekly groceries"></label>' +
-    '<label class="field"><span>Amount</span><input name="amount" required type="number" min="0.01" step="0.01" placeholder="0.00"></label>' +
-    '<label class="field"><span>Type</span><select name="kind"><option value="expense">Spending</option><option value="income">Income</option></select></label>' +
+    '<article class="card"><h2>' + (edit ? 'Edit transaction' : 'Add a transaction') + '</h2><form id="addTxForm" class="stack">' +
+    '<label class="field"><span>Title</span><input name="title" required maxlength="80" placeholder="e.g. Weekly groceries" value="' + esc(edit ? edit.title : '') + '"></label>' +
+    '<label class="field"><span>Amount</span><input name="amount" required type="number" min="0.01" step="0.01" placeholder="0.00" value="' + esc(edit ? edit.amount : '') + '"></label>' +
+    '<label class="field"><span>Type</span><select name="kind"><option value="expense"' + (edit && edit.kind === 'expense' ? ' selected' : '') + '>Spending</option><option value="income"' + (edit && edit.kind === 'income' ? ' selected' : '') + '>Income</option></select></label>' +
     '<label class="field"><span>Category</span><select name="category">' + catFormOptions + '</select></label>' +
     '<label class="field"><span>Who</span><select name="member">' + memberOptions + '</select></label>' +
-    '<label class="field"><span>Date</span><input name="date" required type="date" value="2026-11-29"></label>' +
-    '<label class="field"><span>Note (optional)</span><input name="note" maxlength="80" placeholder="Anything to remember"></label>' +
+    '<label class="field"><span>Date</span><input name="date" required type="date" value="' + esc(edit ? edit.date : '2026-11-29') + '"></label>' +
+    '<label class="field"><span>Note (optional)</span><input name="note" maxlength="80" placeholder="Anything to remember" value="' + esc(edit ? edit.note : '') + '"></label>' +
     '<p class="form-error" id="txError" role="alert"></p>' +
-    '<button class="btn primary" type="submit">Add transaction</button>' +
-    '<p class="muted small">Amounts must be above zero. The new entry appears in the list and in every total.</p></form></article></div>';
+    '<button class="btn primary" type="submit">' + (edit ? 'Save changes' : 'Add transaction') + '</button>' +
+    (edit ? '<button class="btn" type="button" data-action="cancel-edit">Cancel editing</button>' : '') +
+    '<p class="muted small">Amounts must be above zero. The entry appears in the list and in every total.</p></form></article></div>';
 }
 
 export function budgetsPage(state) {
   const rows = budgetRows(state);
   const totalLimit = rows.reduce((s, r) => s + r.limit, 0);
   const totalUsed = rows.reduce((s, r) => s + r.used, 0);
+  const envelope = envelopeSummary(state);
   const cards = rows.map((r) => {
     const status = r.pct > 100 ? 'Over budget' : r.pct >= 85 ? 'Nearly full' : 'Within budget';
     return '<article class="card budget-card"><div class="budget-top"><span class="tx-dot" style="background:' +
@@ -148,6 +159,10 @@ export function budgetsPage(state) {
   return '<section class="page-head"><div><p class="eyebrow">Budgets · ' + esc(monthName(state.month)) +
     '</p><h1>Budgets that keep the month honest</h1><p class="lede">Total planned ' + esc(money(state, totalLimit)) +
     ', used so far ' + esc(money(state, totalUsed)) + '. Change any limit and the pace updates at once.</p></div></section>' +
+    '<article class="card"><h2>Envelope plan</h2><p class="muted">Every envelope below is one category. Money not assigned to an envelope stays unallocated for surprises.</p>' +
+    '<ul class="insight-list"><li><span>Income this month</span><strong>' + esc(money(state, envelope.income)) + '</strong></li>' +
+    '<li><span>Assigned to envelopes</span><strong>' + esc(money(state, envelope.planned)) + '</strong></li>' +
+    '<li><span>Unallocated</span><strong>' + esc(money(state, envelope.unallocated)) + '</strong></li></ul></article>' +
     '<div class="budget-grid">' + cards + '</div>';
 }
 
@@ -226,7 +241,12 @@ export function plannerPage(state) {
     '<label class="field"><span>Goal target</span><input id="goalTarget" type="number" min="1" step="10" value="3000"></label>' +
     '<label class="field"><span>Already saved</span><input id="goalSaved" type="number" min="0" step="10" value="1650"></label>' +
     '<label class="field"><span>Monthly amount</span><input id="goalMonthly" type="number" min="1" step="10" value="250"></label>' +
-    '<p class="plan-big" id="goalResult"></p></article></div>';
+    '<p class="plan-big" id="goalResult"></p></article>' +
+    '<article class="card"><h2>Debt payoff</h2><p class="muted">How long a debt takes at a steady monthly payment, interest included.</p>' +
+    '<label class="field"><span>Balance owed</span><input id="debtBalance" type="number" min="0" step="10" value="1240"></label>' +
+    '<label class="field"><span>Interest rate (APR %)</span><input id="debtApr" type="number" min="0" step="0.1" value="19.9"></label>' +
+    '<label class="field"><span>Monthly payment</span><input id="debtPayment" type="number" min="1" step="5" value="120"></label>' +
+    '<p class="plan-big" id="debtResult"></p><p class="muted small" id="debtInterest"></p></article></div>';
 }
 
 export function settingsPage(state) {
@@ -244,6 +264,39 @@ export function settingsPage(state) {
     '<div class="stack"><button type="button" class="btn" data-action="export">Export data as JSON</button>' +
     '<button type="button" class="btn danger" data-action="reset">Reset to sample household</button>' +
     '<p class="muted small">Reset replaces transactions, budgets, goals and bills with the original sample figures.</p></div></article></div>';
+}
+
+export function wealthPage(state) {
+  const assets = state.assets || [];
+  const debts = state.debts || [];
+  const assetRows = assets.map((a) =>
+    '<li class="tx-row"><span class="tx-main"><strong>' + esc(a.name) + '</strong><small>Asset</small></span>' +
+    '<span class="amt-in">' + esc(money(state, a.amount)) + '</span></li>').join('');
+  const debtCards = debts.map((d) =>
+    '<article class="card budget-card"><h3>' + esc(d.name) + '</h3><p class="muted">' + esc(d.note || '') +
+    ' · ' + esc(d.apr) + '% APR · minimum ' + esc(money(state, d.minimum)) + '</p>' +
+    '<p class="goal-figures"><strong>' + esc(money(state, d.balance)) + '</strong> owed</p>' +
+    (d.balance > 0
+      ? '<form class="inline-form" data-action-form="pay-debt" data-id="' + esc(d.id) + '">' +
+        '<label class="field inline"><span>Payment</span><input name="amount" type="number" min="1" step="1" value="100"></label>' +
+        '<button class="btn small primary" type="submit">Record payment</button></form>'
+      : '<p class="pill">Paid off</p>') + '</article>').join('');
+  return '<section class="page-head"><div><p class="eyebrow">Net worth &amp; debts</p><h1>What the household owns and owes</h1>' +
+    '<p class="lede">Net worth is assets minus debts. Record a payment and the balance and net worth update at once.</p></div></section>' +
+    '<div class="kpi-grid wealth-kpis">' +
+    kpiCard('Assets', money(state, totalAssets(state)), assets.length + ' accounts', 'in') +
+    kpiCard('Debts', money(state, totalDebt(state)), debts.length + ' debts', 'out') +
+    kpiCard('Net worth', money(state, netWorth(state)), netWorth(state) >= 0 ? 'Ahead overall' : 'Debts ahead of assets', netWorth(state) >= 0 ? 'good' : 'bad') +
+    '</div>' +
+    '<div class="grid-2 wide-left"><article class="card"><h2>Assets</h2><ul class="tx-list">' + assetRows + '</ul></article>' +
+    '<article class="card"><h2>Add a debt</h2><form id="addDebtForm" class="stack">' +
+    '<label class="field"><span>Debt name</span><input name="name" required maxlength="60" placeholder="e.g. Store card"></label>' +
+    '<label class="field"><span>Balance owed</span><input name="balance" required type="number" min="0.01" step="0.01" placeholder="0.00"></label>' +
+    '<label class="field"><span>Interest rate (APR %)</span><input name="apr" type="number" min="0" step="0.1" value="0"></label>' +
+    '<label class="field"><span>Minimum monthly payment</span><input name="minimum" type="number" min="0" step="1" value="0"></label>' +
+    '<label class="field"><span>Note (optional)</span><input name="note" maxlength="80" placeholder="Anything to remember"></label>' +
+    '<p class="form-error" id="debtError" role="alert"></p><button class="btn primary" type="submit">Add debt</button></form></article></div>' +
+    '<h2 class="section-title">Debts</h2><div class="budget-grid">' + debtCards + '</div>';
 }
 
 export function missingPage() {
